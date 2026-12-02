@@ -13,7 +13,7 @@ eff, prec, split, icc = load(max(os.path.getmtime(P + f) for f in ["effects.csv.
 eff["participant"] = eff["participant"].astype(str); prec["participant"] = prec["participant"].astype(str)
 
 st.title("개인의 '억제 통제' 점수는 몇 번 측정해야 믿을 수 있을까?")
-st.caption("EPIC 데이터셋(참가자 9명, 1인당 약 36회 세션) · 9명의 사례 연구이며 모집단 일반화는 불가합니다.")
+st.caption("EPIC 데이터셋(참가자 9명, 1인당 총 36회 세션·세션당 2개 과제, 과제별로는 약 18회·약 7,000시행) · 9명의 사례 연구이며 모집단 일반화는 불가합니다.")
 tabs = st.tabs(["① 질문과 요약", "② 시행 수와 신뢰도", "③ 사람 간 vs 세션 간", "④ Go/No-Go", "⑤ 연습 효과", "⑥ 과제 간 관계(참고)", "⑦ 방법·한계·출처"])
 
 with tabs[0]:
@@ -35,6 +35,10 @@ with tabs[0]:
         col.metric(f"{TASK_KO[tk]}: 필요한 조건당 총 시행", f"약 {v}개" if v else "—")
         col.caption(f"불확실성 하한까지 고려하면 약 {vl}개" if vl else "하한 기준은 이 격자에서 도달하지 않음")
     st.caption(f"신뢰도 {thr:.2f}에 도달하는 조건당 총 시행 수(두 절반 합계). 위 숫자는 300회 반복의 평균 기준이고, 작은 글씨는 2.5% 하한 기준입니다.")
+    PER_SESSION = {"flanker": 200, "primeprobe": 192, "stroop": 144}  # 세션 1회당 조건당 시행 수
+    st.caption("이 시행 수는 **서로 다른 날(세션)의 시행을 합친 값**입니다. 세션 1회의 조건당 시행은 Flanker 200, Prime-Probe 192, Stroop 144개이므로, 위 값은 대략 "
+               + ", ".join(f"{TASK_KO[tk]} {k_at(tk, thr) / PER_SESSION[tk]:.1f}세션" for tk in PER_SESSION if k_at(tk, thr))
+               + " 분량입니다. 같은 날에만 모은 시행의 신뢰도는 ③탭의 ICC가 보여주듯 이보다 낮을 수 있습니다.")
     st.info("신뢰도는 사람 간 순위를 얼마나 일관되게 재현하느냐(분할-절반, Spearman-Brown 보정)이며, 시행 수가 적을수록 급격히 낮아집니다.")
 
 with tabs[1]:
@@ -70,7 +74,7 @@ with tabs[2]:
     fig.update_layout(barmode="group"); fig.update_yaxes(range=[0, 1], title="ICC(1)")
     st.plotly_chart(fig, use_container_width=True)
     st.markdown("**연습 효과를 고려했는가?** 사람별로 세션 번호에 대한 선형 추세를 뺀 뒤 ICC를 다시 구했습니다. "
-                "보정 후 값이 오르면 세션 간 변동의 일부가 '연습에 따른 점수 하락'이었다는 뜻입니다. "
+                "보정 후 값이 오르면 세션 간 변동의 일부가 '연습에 따른 점수 변화'였다는 뜻입니다. "
                 "(선형 추세만 제거했으므로 비선형 학습 곡선은 남을 수 있습니다.)")
     task = st.selectbox("과제", ["flanker", "primeprobe", "stroop", "gonogo"], format_func=TASK_KO.get, key="t3")
     ef = "false_alarm_rate" if task == "gonogo" else "rt_interference"
@@ -104,6 +108,7 @@ with tabs[3]:
                "9명의 관찰이라 인과나 일반화는 주장하지 않습니다.")
 
 with tabs[4]:
+    st.caption("세션 번호에 따라 간섭 효과가 한쪽으로 흐르는지 눈으로 확인하는 탭입니다. 추세 검정과 보정은 하지 않고, 보정은 ③탭에서 사람별 선형 추세 제거로 합니다.")
     task = st.selectbox("과제", ["flanker", "primeprobe", "stroop"], format_func=TASK_KO.get, key="t4")
     e = eff[(eff.task == task) & (eff.effect == "rt_interference")].copy(); e["ms"] = e.value * 1000
     st.plotly_chart(px.line(e, x="session", y="ms", color="participant", labels={"ms": "간섭 효과 (ms)"}), use_container_width=True)
@@ -119,7 +124,7 @@ with tabs[5]:
 with tabs[6]:
     st.markdown("""
 ### 데이터
-EPIC "Precise Individual Measures of Inhibitory Control" (OSF: jk9nb). 참가자 9명, 1인당 약 36회 세션, 과제는 Flanker·Go/No-Go·Prime-Probe·Stroop·단순 RT. 설문 자료는 비공개.
+EPIC "Precise Individual Measures of Inhibitory Control" (OSF: jk9nb). 참가자 9명, 1인당 총 36일(회) 세션(세션마다 4개 과제 중 2개 수행, 과제별로는 약 18회·1인당 약 7,000시행), 과제는 Flanker·Go/No-Go·Prime-Probe·Stroop·단순 RT. 설문 자료는 비공개.
 
 ### 전처리
 - RT는 **정답 시행**만, **0.15–3.0초** 범위만 사용. 정확도는 RT 구간과 무관하게 계산.
