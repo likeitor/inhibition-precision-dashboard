@@ -14,7 +14,26 @@ eff["participant"] = eff["participant"].astype(str); prec["participant"] = prec[
 
 st.title("개인의 '억제 통제' 점수는 몇 번 측정해야 믿을 수 있을까?")
 st.caption("EPIC 데이터셋(참가자 9명, 1인당 총 36회 세션·세션당 2개 과제, 과제별로는 약 18회·약 7,000시행) · 9명의 사례 연구이며 모집단 일반화는 불가합니다.")
-tabs = st.tabs(["① 질문과 요약", "② 시행 수와 신뢰도", "③ 사람 간 vs 세션 간", "④ Go/No-Go", "⑤ 연습 효과", "⑥ 과제 간 관계(참고)", "⑦ 방법·한계·출처"])
+# ---- 연구자 활용 가이드용 계산 (ICC 기반 Spearman-Brown 확장) ----
+SCALE = {"flanker": 1000, "primeprobe": 1000, "stroop": 1000, "gonogo": 100}
+UNIT = {"flanker": "ms", "primeprobe": "ms", "stroop": "ms", "gonogo": "%p"}
+MEASURE = {"flanker": "간섭 효과(RT)", "primeprobe": "간섭 효과(RT)", "stroop": "간섭 효과(RT)", "gonogo": "false alarm율"}
+def icc_row(tk):
+    ef = "false_alarm_rate" if tk == "gonogo" else "rt_interference"
+    return icc[(icc.task == tk) & (icc.effect == ef)].iloc[0]
+def rel_n(i, n):
+    """세션 n회 평균의 신뢰도: 단일 세션 ICC를 Spearman-Brown으로 확장."""
+    return n * i / (1 + (n - 1) * i) if i > 0 else 0.0
+def n_ceil(i, target):
+    """목표 신뢰도에 필요한 최소 세션 수 = r(1-ICC)/(ICC(1-r)) 올림."""
+    if i <= 0:
+        return None
+    return int(np.ceil(target * (1 - i) / (i * (1 - target)) - 1e-9))
+def n_txt(i, target, cap=18):
+    n = n_ceil(i, target)
+    return f"{cap}회 초과" if (n is None or n > cap) else f"{max(n, 1)}회"
+
+tabs = st.tabs(["① 질문과 요약", "② 시행 수와 신뢰도", "③ 사람 간 vs 세션 간", "④ Go/No-Go", "⑤ 연습 효과", "⑥ 과제 간 관계(참고)", "⑦ 연구자 활용 가이드", "⑧ 방법·한계·출처"])
 
 with tabs[0]:
     st.markdown("""
@@ -40,6 +59,9 @@ with tabs[0]:
                + ", ".join(f"{TASK_KO[tk]} {k_at(tk, thr) / PER_SESSION[tk]:.1f}세션" for tk in PER_SESSION if k_at(tk, thr))
                + " 분량입니다. 같은 날에만 모은 시행의 신뢰도는 ③탭의 ICC가 보여주듯 이보다 낮을 수 있습니다.")
     st.info("신뢰도는 사람 간 순위를 얼마나 일관되게 재현하느냐(분할-절반, Spearman-Brown 보정)이며, 시행 수가 적을수록 급격히 낮아집니다.")
+    st.success(f"**결론.** 한 세션의 점수만으로 개인을 해석하기는 이릅니다. 목표 신뢰도 {thr:.2f}에 필요한 세션 수(연습 효과 보정 전, 보수적 추정)는 "
+               + ", ".join(f"{TASK_KO[tk]} {n_txt(icc_row(tk)['icc'], thr)}" for tk in TASK_KO)
+               + "입니다. 9명 자료라 구간이 넓으므로, 이 값은 모집단 값이 아니라 설계 점검의 출발점입니다. 연구자가 이를 어떻게 쓰는지는 **⑦ 연구자 활용 가이드**에서 직접 계산해 볼 수 있습니다.")
 
 with tabs[1]:
     task = st.selectbox("과제", ["flanker", "primeprobe", "stroop"], format_func=TASK_KO.get, key="t2")
@@ -122,6 +144,113 @@ with tabs[5]:
     st.plotly_chart(px.imshow(w.corr(), zmin=-1, zmax=1, text_auto=".2f", color_continuous_scale="RdBu_r"), use_container_width=True)
 
 with tabs[6]:
+    st.subheader("연구자 활용 가이드: 이 결과를 내 연구 설계에 어떻게 쓰나")
+    st.markdown("이 자료(9명)로 모집단 값을 말할 수는 없습니다. 대신 **개인 점수를 쓰는 연구를 설계할 때 던질 질문과 계산 방식**은 그대로 쓸 수 있습니다. "
+                "아래 세 장면에서 값을 바꿔 가며 확인하세요. 계산의 입력은 ③탭의 세션 간 ICC입니다.")
+    gc1, gc2 = st.columns(2)
+    g_thr = gc1.slider("목표 신뢰도", 0.6, 0.95, 0.8, 0.05, key="g_thr")
+    adj = gc2.radio("연습 효과", ["보정 안 함(보수적)", "사람별 선형 추세 제거 후"], horizontal=True, key="g_adj")
+    col_i, lo_col = ("icc", "lo") if adj.startswith("보정 안") else ("icc_detr", "lo_detr")
+
+    st.markdown("#### 1) 과제별 권고: 사람당 몇 번(며칠) 재야 하나")
+    rows = []
+    for tk in TASK_KO:
+        r = icc_row(tk); kv = k_at(tk, g_thr) if tk != "gonogo" else None
+        rows.append({"과제 · 지표": f"{TASK_KO[tk]} · {MEASURE[tk]}",
+                     "세션 1회 ICC (95% 구간)": f"{r['icc']:.2f} ({r['lo']:.2f}–{r['hi']:.2f})",
+                     "필요 세션 수 (보정 전)": n_txt(r["icc"], g_thr),
+                     "필요 세션 수 (추세 보정 후)": n_txt(r["icc_detr"], g_thr),
+                     "구간 하한 기준 (보정 전)": n_txt(r["lo"], g_thr),
+                     "필요 시행 수 (②탭, 날 합산)": f"약 {kv}개" if kv else "계산 안 함"})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    n_sel = {tk: n_ceil(icc_row(tk)[col_i], g_thr) for tk in TASK_KO}
+    few = [TASK_KO[t] for t, n in n_sel.items() if n is not None and n <= 2]
+    some = [TASK_KO[t] for t, n in n_sel.items() if n is not None and 3 <= n <= 6]
+    many = [TASK_KO[t] for t, n in n_sel.items() if n is None or n > 6]
+    msg = [f"지금 선택({adj}, 목표 {g_thr:.2f}) 기준:"]
+    if few: msg.append(f"- **1~2회 측정으로 충분:** {', '.join(few)}")
+    if some: msg.append(f"- **여러 날(3~6회) 평균이 필요:** {', '.join(some)}")
+    if many: msg.append(f"- **7회 이상 필요, 개인 해석은 신중히(집단 수준 분석 우선):** {', '.join(many)}")
+    st.markdown("\n".join(msg))
+    st.caption("읽는 법: '시행 수'는 날을 섞어 뽑은 시행의 정밀도, '세션 수'는 날마다의 변동까지 반영한 값입니다. 두 기준이 다르면 더 엄격한 쪽(보통 세션 수)을 따르세요. "
+               "구간 하한 기준은 9명 자료의 불확실성을 반영한 최악의 경우로, 필요 세션 수가 훨씬 커집니다.")
+
+    st.markdown("#### 2) 측정 계획 시뮬레이터")
+    pc1, pc2 = st.columns(2)
+    ptask = pc1.selectbox("과제", list(TASK_KO), format_func=TASK_KO.get, key="g_task")
+    n_s = pc2.slider("한 사람당 측정 세션 수 (서로 다른 날)", 1, 18, 3, key="g_n")
+    r = icc_row(ptask); i_sel = r[col_i]
+    rel, rel_lo = rel_n(i_sel, n_s), rel_n(r[lo_col], n_s)
+    m = st.columns(3)
+    m[0].metric(f"{n_s}회 평균 점수의 예상 신뢰도", f"{rel:.2f}", f"{rel - g_thr:+.2f} (목표 대비)")
+    m[1].metric("구간 하한 기준 신뢰도", f"{rel_lo:.2f}", f"{rel_lo - g_thr:+.2f} (목표 대비)")
+    m[2].metric("목표에 필요한 최소 세션 수", n_txt(i_sel, g_thr))
+    if ptask in PER_SESSION:
+        tot, kv = n_s * PER_SESSION[ptask], k_at(ptask, g_thr)
+        st.caption(f"조건당 시행은 세션당 {PER_SESSION[ptask]}개 × {n_s}회 = {tot}개입니다. "
+                   + (f"②탭의 시행 수 기준(날을 섞은 값)으로는 약 {kv}개가 필요해 이 계획은 {'충족' if tot >= kv else '미달'}입니다." if kv else "②탭 기준 시행 수는 이 격자에서 도달하지 않았습니다."))
+    ns = np.arange(1, 19)
+    f = go.Figure()
+    f.add_trace(go.Scatter(x=ns, y=[rel_n(i_sel, n) for n in ns], mode="lines+markers", name="예상 신뢰도(점 추정)"))
+    f.add_trace(go.Scatter(x=ns, y=[rel_n(r[lo_col], n) for n in ns], mode="lines", line=dict(dash="dash"), name="구간 하한 기준"))
+    f.add_hline(y=g_thr, line_dash="dot", annotation_text="목표")
+    f.add_vline(x=n_s, line_dash="dot")
+    f.update_xaxes(title="측정 세션 수 (날)", dtick=1); f.update_yaxes(range=[0, 1], title="평균 점수의 신뢰도")
+    st.plotly_chart(f, use_container_width=True)
+    st.caption("가정: 세션들이 서로 바꿔 쓸 수 있고(교환 가능), 세션 간 변동이 비슷하다. 단일 세션 ICC(1)에 Spearman-Brown 공식 n·ICC/(1+(n-1)·ICC)을 적용했습니다. "
+               "추세 보정 후 값은 세션이 충분해야 사람별 추세를 추정할 수 있어 낙관적일 수 있습니다.")
+
+    st.markdown("#### 3) 연구 목적별 활용")
+    goal = st.radio("연구 목적", ["개인차 연구: 과제 간 상관을 보고 싶다", "변화 추적: 개입 전후 점수를 비교하고 싶다"], horizontal=True, key="g_goal")
+    if goal.startswith("개인차"):
+        a, b, c = st.columns(3)
+        ta = a.selectbox("과제 A", list(TASK_KO), format_func=TASK_KO.get, index=0, key="g_a")
+        tb = b.selectbox("과제 B", list(TASK_KO), format_func=TASK_KO.get, index=2, key="g_b")
+        true_r = c.slider("두 능력의 실제 상관 (가정)", 0.1, 0.9, 0.5, 0.1, key="g_true")
+        n_c = st.slider("과제당 측정 세션 수", 1, 18, 3, key="g_nc")
+        if ta == tb:
+            st.warning("서로 다른 두 과제를 고르세요.")
+        else:
+            ia, ib = icc_row(ta)[col_i], icc_row(tb)[col_i]
+            ra, rb = rel_n(ia, n_c), rel_n(ib, n_c)
+            exp = lambda n: true_r * np.sqrt(rel_n(ia, n) * rel_n(ib, n))
+            mm = st.columns(3)
+            mm[0].metric(f"{TASK_KO[ta]} 신뢰도", f"{ra:.2f}")
+            mm[1].metric(f"{TASK_KO[tb]} 신뢰도", f"{rb:.2f}")
+            mm[2].metric("관찰되는 상관의 기댓값", f"{exp(n_c):.2f}", f"{exp(n_c) - true_r:+.2f} (실제 상관 대비)")
+            f = go.Figure(go.Scatter(x=ns, y=[exp(n) for n in ns], mode="lines+markers", name="관찰 상관 기댓값"))
+            f.add_hline(y=true_r, line_dash="dot", annotation_text="실제 상관")
+            f.add_vline(x=n_c, line_dash="dot")
+            f.update_xaxes(title="과제당 측정 세션 수", dtick=1); f.update_yaxes(range=[0, 1], title="관찰되는 상관")
+            st.plotly_chart(f, use_container_width=True)
+            st.markdown(f"두 과제의 실제 상관이 {true_r:.1f}여도 각 과제를 1회씩만 재면 관찰 상관은 평균 **{exp(1):.2f}**, {n_c}회 평균을 쓰면 **{exp(n_c):.2f}**로 나옵니다. "
+                        "신뢰도가 낮은 측정은 상관을 약하게 보이게 하므로(감쇠), 과제 간 관계가 약하다는 결과는 '관계가 없다'가 아니라 '측정이 부족했다'일 수 있습니다.")
+            st.caption("관찰 상관 ≈ 실제 상관 × √(신뢰도A × 신뢰도B). 표본 수에 따른 오차는 별개이며, 이 9명 자료로는 과제 간 상관을 검정할 수 없습니다(⑥탭).")
+    else:
+        a, b = st.columns(2)
+        tc = a.selectbox("과제", list(TASK_KO), format_func=TASK_KO.get, key="g_c")
+        n_p = b.slider("전·후 각 시기의 측정 세션 수", 1, 18, 3, key="g_np")
+        rc = icc_row(tc); sc, u = SCALE[tc], UNIT[tc]
+        ef = "false_alarm_rate" if tc == "gonogo" else "rt_interference"
+        level = eff[(eff.task == tc) & (eff.effect == ef)].value.mean() * sc
+        mdc = lambda n: 1.96 * np.sqrt(2 / n) * rc["within_sd"] * sc
+        mm = st.columns(3)
+        mm[0].metric(f"탐지 가능한 최소 변화 (각 {n_p}회 평균)", f"{mdc(n_p):.0f} {u}")
+        mm[1].metric("평균 점수 수준", f"{level:.0f} {u}")
+        mm[2].metric("필요한 변화 / 평균 수준", f"{mdc(n_p) / level * 100:.0f}%")
+        f = go.Figure(go.Scatter(x=ns, y=[mdc(n) for n in ns], mode="lines+markers", name="최소 탐지 변화(95%)"))
+        f.add_hline(y=level, line_dash="dot", annotation_text="평균 점수 수준")
+        f.add_vline(x=n_p, line_dash="dot")
+        f.update_xaxes(title="전·후 각 시기의 측정 세션 수", dtick=1); f.update_yaxes(title=f"변화량 ({u})")
+        st.plotly_chart(f, use_container_width=True)
+        st.markdown(f"{TASK_KO[tc]}를 전·후 한 세션씩만 비교하면 **{mdc(1):.0f} {u} 이상** 변해야 날마다의 변동과 구분됩니다(평균 점수 수준 {level:.0f} {u}). "
+                    f"각 시기를 {n_p}회 평균하면 기준이 {mdc(n_p):.0f} {u}로 내려갑니다. 개입 효과가 이보다 작을 것으로 예상되면 측정 횟수를 늘려야 합니다.")
+        st.caption("최소 탐지 변화 = 1.96 × √(2/n) × 세션 내 SD. 세션 내 SD는 연습 추세를 포함해 계산했으므로 보수적입니다. 전후 변화에는 연습 효과가 섞이므로 대조군이 필요합니다.")
+
+    st.warning("**이 자료로 말할 수 있는 것:** 세션 1회 점수의 신뢰도가 과제마다 다르고, 연습 추세가 일부 변동을 만든다는 것, 그리고 그에 따라 필요한 측정 횟수를 어떻게 계산하는지. "
+               "**말할 수 없는 것:** 9명 밖의 사람에게 같은 숫자가 적용되는지, 어떤 과제가 '더 좋은 억제 측정'인지. 구간이 넓어 과제 간 순위는 단정하지 않습니다.")
+
+with tabs[7]:
     st.markdown("""
 ### 데이터
 EPIC "Precise Individual Measures of Inhibitory Control" (OSF: jk9nb). 참가자 9명, 1인당 총 36일(회) 세션(세션마다 4개 과제 중 2개 수행, 과제별로는 약 18회·1인당 약 7,000시행), 과제는 Flanker·Go/No-Go·Prime-Probe·Stroop·단순 RT. 설문 자료는 비공개.
@@ -136,6 +265,7 @@ EPIC "Precise Individual Measures of Inhibitory Control" (OSF: jk9nb). 참가자
 - **ICC(③탭):** 세션 수준 효과로 비균형 ICC(1)을 구하고 참가자 부트스트랩(500회)으로 95% 구간 추정.
 - **연습 효과 보정(③탭):** 사람별로 세션 번호에 대한 선형 추세를 제거한 뒤 ICC 재계산. 비선형 학습은 남을 수 있음.
 - **Go/No-Go(④탭):** 사람 간 상관(평균값 간)과 사람 내 상관(세션 간)을 따로 계산.
+- **연구자 활용 가이드(⑦탭):** 세션 n회 평균의 신뢰도 = n·ICC/(1+(n−1)·ICC)(Spearman-Brown), 필요 세션 수 = r(1−ICC)/(ICC(1−r)). 과제 간 관찰 상관 ≈ 실제 상관 × √(신뢰도A×신뢰도B). 최소 탐지 변화(95%) = 1.96×√(2/n)×세션 내 SD. 세션이 서로 바꿔 쓸 수 있고 변동이 비슷하다는 가정입니다.
 
 ### 한계
 - **9명의 사례 연구이며 모집단 일반화는 불가합니다.** 신뢰구간이 넓은 값은 방향만 참고하세요.
@@ -143,6 +273,7 @@ EPIC "Precise Individual Measures of Inhibitory Control" (OSF: jk9nb). 참가자
 - 큰 시행 수(k≥640)에서는 같은 시행 풀에서 반복 추출해 반복 간 독립성이 약합니다.
 - 사람 간 상관은 사람 내 과정을 뜻하지 않습니다(④탭).
 - 과제 간 상관(⑥탭)은 n=9라 참고용입니다.
+- ⑦탭의 필요 세션 수는 9명의 ICC에서 나온 추정이라 구간이 넓습니다. 구간 하한 기준을 함께 보세요.
 
 ### 출처
 EPIC dataset, OSF (https://osf.io/jk9nb). 데이터 라이선스와 인용 방식은 원 저장소의 안내를 따르세요.
