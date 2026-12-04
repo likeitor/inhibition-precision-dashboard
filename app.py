@@ -277,4 +277,6 @@ EPIC "Precise Individual Measures of Inhibitory Control" (OSF: jk9nb). 참가자
 
 ### 출처
 EPIC dataset, OSF (https://osf.io/jk9nb). 데이터 라이선스와 인용 방식은 원 저장소의 안내를 따르세요.
+
+논문: Lee, Smith, Hauenstein, Dworetsky, Kraus, Dorn, Nee & Gratton (2025). Precise individual measures of inhibitory control. Nature Human Behaviour. DOI: 10.1038/s41562-025-02198-2
 """)
